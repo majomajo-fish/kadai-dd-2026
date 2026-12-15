@@ -1,23 +1,44 @@
 window.MathJax = {
   loader: { load: ["[tex]/boldsymbol"] },
   tex: { packages: { "[+]": ["boldsymbol"] }, inlineMath: [["\\(", "\\)"]], displayMath: [["\\[", "\\]"]], processEscapes: true, processEnvironments: true },
-  options: { ignoreHtmlClass: ".*|", processHtmlClass: "arithmatex" }
+  options: { ignoreHtmlClass: ".*|", processHtmlClass: "arithmatex" },
+  startup: { typeset: false }   // 組版の前に TeX の元の文字列を保存するため、組版は下で行う
 };
 
 // 数式をクリックすると TeX ソースをクリップボードにコピーする
+function saveTex() {
+  document.querySelectorAll(".arithmatex").forEach(el => {
+    if (el.dataset.tex === undefined) el.dataset.tex = el.textContent.trim();   // 例: \(\Delta B\) や \[ ... \]
+  });
+}
+
 function enableTexCopy() {
-  for (const item of MathJax.startup.document.math) {
-    const el = item.typesetRoot;
-    if (!el || el.dataset.texCopy) continue;
+  document.querySelectorAll(".arithmatex").forEach(el => {
+    if (el.dataset.texCopy) return;
     el.dataset.texCopy = "1";
-    el.style.cursor = "copy";
+    el.classList.add("tex-copy");
     el.title = "クリックで TeX をコピー";
-    el.addEventListener("click", async () => {
-      const tex = item.display ? `\\[\n${item.math.trim()}\n\\]` : `\\(${item.math.trim()}\\)`;
-      try { await navigator.clipboard.writeText(tex); showToast("TeX をコピーしました"); }
-      catch { showToast("コピーに失敗しました"); }
-    });
+    el.addEventListener("click", () => copyText(el.dataset.tex));
+  });
+}
+
+function copyText(text) {
+  const done = () => showToast("TeX をコピーしました");
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+  } else {
+    fallbackCopy(text, done);
   }
+}
+
+function fallbackCopy(text, done) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.cssText = "position:fixed;top:-1000px";
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); done(); } catch (e) { showToast("コピーに失敗しました"); }
+  ta.remove();
 }
 
 function showToast(msg) {
@@ -34,4 +55,20 @@ function showToast(msg) {
   t._timer = setTimeout(() => { t.style.opacity = "0"; }, 1500);
 }
 
-document$.subscribe(() => { MathJax.typesetPromise().then(enableTexCopy) })
+const style = document.createElement("style");
+style.textContent = ".tex-copy{cursor:copy;border-radius:3px}.tex-copy:hover{outline:1px dashed #3f51b5;background:rgba(63,81,181,.06)}";
+document.head.appendChild(style);
+
+function whenMathJaxReady() {   // MathJax の本体が読み込まれるまで待つ
+  return new Promise(resolve => {
+    const check = () => (window.MathJax && MathJax.startup && MathJax.startup.promise) ? resolve(MathJax.startup.promise) : setTimeout(check, 50);
+    check();
+  });
+}
+
+document$.subscribe(() => {
+  saveTex();
+  whenMathJaxReady()
+    .then(() => { MathJax.typesetClear(); return MathJax.typesetPromise(); })
+    .then(enableTexCopy);
+});
